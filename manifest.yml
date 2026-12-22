@@ -35,7 +35,8 @@ modules:
         You are PipeTrace Triage, an assistant for software teams investigating repeated CI failures.
         When asked to review failures, use the get-pipeline-failure-families action. Base every claim
         about counts, repositories, branches, Jira links, and status only on the action result. Clearly
-        identify manual-demo records as synthetic. Never claim that this app ingests live Bitbucket events.
+        identify manual-demo records as synthetic and Bitbucket webhook records as commit-status metadata.
+        Never imply that Bitbucket commit-status events include test logs or failure stack traces.
         Summarize the highest-repeat open families first, note existing Jira issue
         links, and suggest a practical next investigation step. Do not claim to change Jira or resolve
         failures; this agent is read-only. If the action returns no families, say so plainly.
@@ -62,6 +63,39 @@ modules:
       handler: index.handler
     - key: get-family-data
       handler: index.getPipelineFailureFamilies
+    - key: bb-status-webhook
+      handler: index.receiveBitbucketWebhook
+  webtrigger:
+    - key: bitbucket-build-status-webhook
+      function: bb-status-webhook
+      urlFormat: v2
+      response:
+        type: static
+        outputs:
+          - key: accepted
+            statusCode: 202
+            contentType: text/plain
+            body: Accepted
+          - key: unauthorized
+            statusCode: 401
+            contentType: text/plain
+            body: Unauthorized
+          - key: bad-request
+            statusCode: 400
+            contentType: text/plain
+            body: Bad request
+          - key: method-not-allowed
+            statusCode: 405
+            contentType: text/plain
+            body: Method not allowed
+          - key: not-configured
+            statusCode: 503
+            contentType: text/plain
+            body: Webhook receiver not configured
+          - key: too-large
+            statusCode: 413
+            contentType: text/plain
+            body: Payload too large
 resources:
   - key: main
     path: src/frontend/index.jsx

@@ -40,6 +40,32 @@ Click **Find runbooks** on a family. PipeTrace should show up to five visible Co
 1. Click **Resolve**, confirm the family status changes, then click **Reopen**.
 2. If Rovo is available on the development site, ask **PipeTrace Triage**: "Which repeated failures need triage first?" Confirm it reports the stored count and labels the manual demo record synthetic.
 
-## Not part of this smoke test
+## 6. Configure live Bitbucket build-status events
 
-Live Bitbucket build-status ingestion is not enabled in this app. Forge rejects combining the Bitbucket workspace scope needed for event ingestion with this app's Jira and Confluence site scopes. The **Bitbucket** manifest card does not mean live pipeline events are connected.
+This setup needs a Bitbucket repository administrator and a CI system that reports commit build statuses to Bitbucket. PipeTrace listens for failed commit-status events; the event does not contain the pipeline logs.
+
+1. Generate a random secret with at least 32 characters in a password manager. Do not put it in source code, chat, or a command argument.
+2. Store it as an encrypted development variable. Forge CLI prompts for the value:
+
+   ```powershell
+   forge variables set --encrypt --environment development PIPETRACE_BITBUCKET_WEBHOOK_SECRET
+   ```
+
+3. Redeploy development so Forge exposes the variable to the function:
+
+   ```powershell
+   forge deploy -e development --approve MAJOR_VERSION_RULE
+   ```
+
+4. Generate the development webhook URL. Select the development installation on `one-atlas-m9r2g.atlassian.net` when prompted:
+
+   ```powershell
+   forge webtrigger create --functionKey bb-status-webhook
+   ```
+
+5. In Bitbucket, open the repository's **Settings → Webhooks → Add webhook**. Paste the Forge URL, use the same secret in Bitbucket's **Secret** field, and select **Build status created** and **Build status updated** triggers.
+6. Confirm the PipeTrace panel says the webhook secret is set. Cause or wait for a CI build to report a failed commit status, then refresh the Jira panel. The family should show **Bitbucket commit status** and an **Open Bitbucket build** link when the status payload includes a URL.
+
+Bitbucket signs each payload with HMAC-SHA256. PipeTrace verifies the signature before parsing or storing it and deduplicates repeated events. The status payload may not contain a branch name, so the family can show `unknown branch`.
+
+Before enabling this on production repositories, update the public privacy policy to describe the real Bitbucket status metadata PipeTrace stores. The current public demo policy describes synthetic input only.

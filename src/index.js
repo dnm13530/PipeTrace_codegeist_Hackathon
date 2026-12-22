@@ -20,14 +20,14 @@ export function createSignature(summary) {
 
 export const handler = makeResolver({
   getDashboard: async () => getDashboard(),
-  ingestFailure: async ({ payload }) => ingestFailure(payload),
+  ingestFailure: async ({ payload }) => ingestFailure(payload, 'manual-demo'),
   linkFailureToIssue: async ({ payload }) => linkFailureToIssue(payload),
   findOrCreateJiraIssue: async ({ payload }) => findOrCreateJiraIssue(payload),
   searchConfluenceRunbooks: async ({ payload }) => searchConfluenceRunbooks(payload),
   setFailureStatus: async ({ payload }) => setFailureStatus(payload),
 });
 
-async function ingestFailure(payload) {
+async function ingestFailure(payload, source = 'manual-demo') {
   const summary = String(payload?.summary || '').trim().slice(0, 2000) || 'Unknown pipeline failure';
   const signature = createSignature(summary);
   const key = `family:${signature}`;
@@ -38,7 +38,9 @@ async function ingestFailure(payload) {
     repository: cleanLabel(payload?.repository, 'demo-payments'),
     branch: cleanLabel(payload?.branch, 'main'),
     pipelineId: cleanLabel(payload?.pipelineId, 'manual-demo'),
-    source: 'manual-demo',
+    source,
+    evidenceUrl: safeHttpUrl(payload?.evidenceUrl),
+    commit: cleanLabel(payload?.commit, ''),
   };
 
   const family = existing
@@ -58,10 +60,21 @@ async function ingestFailure(payload) {
         repository: occurrence.repository,
         branch: occurrence.branch,
         pipelineId: occurrence.pipelineId,
-        source: 'manual-demo',
+        source,
         jiraIssueKey: null,
+        evidenceUrl: occurrence.evidenceUrl,
+        commit: occurrence.commit,
         occurrences: [occurrence],
       };
+
+  if (existing && source === 'bitbucket') {
+    family.source = source;
+    family.evidenceUrl = occurrence.evidenceUrl || family.evidenceUrl;
+    family.commit = occurrence.commit || family.commit;
+    family.pipelineId = occurrence.pipelineId;
+    family.repository = occurrence.repository;
+    family.branch = occurrence.branch;
+  }
 
   await kvs.set(key, family);
 
@@ -70,6 +83,97 @@ async function ingestFailure(payload) {
     duplicate: Boolean(existing),
     family,
   };
+}
+
+export async function receiveBitbucketWebhook(request = {}) {
+  if (String(request.method || '').toUpperCase() !== 'POST') {
+    return { outputKey: 'method-not-allowed' };
+  }
+
+  const secret = process.env.PIPETRACE_BITBUCKET_WEBHOOK_SECRET;
+  if (!secret || secret.length < 32) return { outputKey: 'not-configured' };
+
+  const rawBody = typeof request.body === 'string' ? request.body : '';
+  if (!rawBody || rawBody.length > 65536) {
+    return { outputKey: rawBody ? 'too-large' : 'bad-request' };
+  }
+
+  const signature = getHeader(request.headers, 'x-hub-signature');
+  if (!isValidBitbucketSignature(rawBody, signature, secret)) {
+    return { outputKey: 'unauthorized' };
+  }
+
+  let event;
+  try {
+    event = JSON.parse(rawBody);
+  } catch {
+    return { outputKey: 'bad-request' };
+  }
+
+  const eventName = getHeader(request.headers, 'x-event-key');
+  if (!['repo:commit_status_created', 'repo:commit_status_updated'].includes(eventName)) {
+    return { outputKey: 'accepted' };
+  }
+
+  const status = event?.commit_status || {};
+  if (String(status.state || '').toUpperCase() !== 'FAILED') {
+    return { outputKey: 'accepted' };
+  }
+
+  const repository = event?.repository || {};
+  const repositoryName = cleanLabel(
+    repository.full_name,
+    repository.slug || repository.name || repository.uuid || 'bitbucket-repository',
+  );
+  const statusKey = cleanLabel(status.key, status.name || 'build-status');
+  const commitHash = extractCommitHash(status.links?.commit?.href);
+  const statusUrl = safeHttpUrl(status.url);
+  const eventFingerprint = crypto
+    .createHash('sha256')
+    .update(`${repository.uuid || repositoryName}:${statusKey}:${statusUrl || commitHash}:${status.state}`)
+    .digest('hex');
+  const eventKey = `bitbucket-webhook:${eventFingerprint}`;
+  if (await kvs.get(eventKey)) return { outputKey: 'accepted' };
+
+  const statusName = cleanLabel(status.name, statusKey);
+  const description = String(status.description || '').replace(/\s+/g, ' ').trim().slice(0, 500);
+  const summary = `Bitbucket ${repositoryName} ${statusName} failed${description ? `: ${description}` : ''}`;
+  const result = await ingestFailure({
+    summary,
+    repository: repositoryName,
+    branch: 'unknown branch',
+    pipelineId: statusKey,
+    evidenceUrl: statusUrl,
+    commit: commitHash,
+  }, 'bitbucket');
+
+  await kvs.set(eventKey, { signature: result.signature, recordedAt: new Date().toISOString() });
+  return { outputKey: 'accepted' };
+}
+
+function isValidBitbucketSignature(rawBody, signatureHeader, secret) {
+  const match = String(signatureHeader || '').match(/^sha256=([a-f0-9]{64})$/i);
+  if (!match) return false;
+  const supplied = Buffer.from(match[1], 'hex');
+  const expected = crypto.createHmac('sha256', secret).update(rawBody, 'utf8').digest();
+  return supplied.length === expected.length && crypto.timingSafeEqual(supplied, expected);
+}
+
+function getHeader(headers = {}, expectedName) {
+  const name = Object.keys(headers).find((key) => key.toLowerCase() === expectedName);
+  const value = name ? headers[name] : undefined;
+  return Array.isArray(value) ? String(value[0] || '') : String(value || '');
+}
+
+function extractCommitHash(commitUrl) {
+  try {
+    const url = new URL(String(commitUrl || ''));
+    if (url.hostname !== 'api.bitbucket.org') return '';
+    const match = url.pathname.match(/\/commit\/([a-f0-9]{7,40})\/?$/i);
+    return match ? match[1] : '';
+  } catch {
+    return '';
+  }
 }
 
 async function linkFailureToIssue(payload) {
@@ -260,6 +364,7 @@ async function getDashboard() {
     .getMany();
 
   return {
+    bitbucketWebhookReady: Boolean(process.env.PIPETRACE_BITBUCKET_WEBHOOK_SECRET),
     families: results
       .map((entry) => entry.value)
       .sort((left, right) => right.lastSeen.localeCompare(left.lastSeen))
@@ -294,12 +399,14 @@ export async function getPipelineFailureFamilies(payload = {}) {
       firstSeen: family.firstSeen,
       lastSeen: family.lastSeen,
       latestPipelineId: family.pipelineId,
-      source: 'synthetic demo',
+      source: family.source === 'bitbucket' ? 'Bitbucket commit status' : 'synthetic demo',
+      evidenceUrl: family.evidenceUrl || null,
+      commit: family.commit || null,
     }));
 
   return {
     statusFilter,
-    liveBitbucketIngestionEnabled: false,
+    bitbucketWebhookSecretConfigured: Boolean(process.env.PIPETRACE_BITBUCKET_WEBHOOK_SECRET),
     families,
   };
 }
@@ -312,4 +419,13 @@ function normalizedTitle(summary) {
 function cleanLabel(value, fallback) {
   const label = String(value || '').trim().slice(0, 100);
   return label || fallback;
+}
+
+function safeHttpUrl(value) {
+  try {
+    const url = new URL(String(value || ''));
+    return url.protocol === 'https:' ? url.toString() : null;
+  } catch {
+    return null;
+  }
 }

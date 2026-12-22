@@ -151,7 +151,11 @@ const App = () => {
       <Stack space="space.100">
         <Heading size="medium">PipeTrace</Heading>
         <Text>Group repeat CI failures, keep their latest evidence, and attach triage to a Jira issue.</Text>
-        <Text size="small">Demo input is synthetic; live Bitbucket pipeline ingestion is not enabled.</Text>
+        <Text size="small">
+          {result?.bitbucketWebhookReady
+            ? 'The Bitbucket webhook secret is set. Add the repository webhook to begin receiving failed build statuses; pipeline logs are not included.'
+            : 'Demo input is synthetic. Bitbucket webhook ingestion needs a secret and repository webhook setup.'}
+        </Text>
       </Stack>
 
       <Stack space="space.100">
@@ -212,11 +216,13 @@ const App = () => {
                 </Badge>
                 <Text size="small">{family.repository} · {family.branch}</Text>
                 <Text size="small">{family.status}</Text>
+                <Text size="small">{family.source === 'bitbucket' ? 'Bitbucket commit status' : 'Synthetic demo'}</Text>
                 {family.jiraIssueKey && <Text size="small">Jira: {family.jiraIssueKey}</Text>}
               </Inline>
               <Text size="small">
                 First seen {new Date(family.firstSeen).toLocaleString()} · latest run {family.pipelineId}
               </Text>
+              {family.evidenceUrl && <Link href={family.evidenceUrl} openNewTab>Open Bitbucket build</Link>}
               <Inline space="space.100" shouldWrap>
                 {issueKey && family.jiraIssueKey !== issueKey && (
                   <Button
