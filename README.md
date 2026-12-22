@@ -15,6 +15,8 @@ The editable manual input is synthetic. Live Bitbucket ingestion remains unimple
 
 ## Development
 
+See [`docs/DEV_TESTING.md`](docs/DEV_TESTING.md) for the development-only deployment and manual smoke-test steps.
+
 ```powershell
 npm test
 npm run build
