@@ -332,19 +332,31 @@ async function searchConfluenceRunbooks(payload = {}) {
   }
 
   const data = await response.json();
-  const base = data?._links?.base || '';
+  const base = data?._links?.base || data?.links?.base ||
+    data.results?.find((page) => page?._links?.base || page?.links?.base)?._links?.base ||
+    data.results?.find((page) => page?._links?.base || page?.links?.base)?.links?.base || '';
   return {
     pages: (data.results || []).slice(0, 5).map((page) => ({
-      id: String(page.id || ''),
+      id: String(page.id || page.content?.id || page.entity?.id || page.entityRef?.idProperties?.id || ''),
       title: page.title || 'Untitled runbook',
       excerpt: String(page.excerpt || '').replace(/<[^>]*>/g, '').slice(0, 240),
-      url: buildConfluencePageUrl(base, page._links?.webui),
+      url: buildConfluencePageUrl(
+        base,
+        page._links?.webui || page.links?.webui || page.url ||
+          page.resultGlobalContainer?.displayUrl || page.resultParentContainer?.displayUrl ||
+          page.resourceType?.url ||
+          ((page.id || page.content?.id || page.entity?.id || page.entityRef?.idProperties?.id)
+            ? `/pages/viewpage.action?pageId=${encodeURIComponent(page.id || page.content?.id || page.entity?.id || page.entityRef?.idProperties?.id)}`
+            : ''),
+      ),
     })),
   };
 }
 
 function buildConfluencePageUrl(base, webuiPath) {
   try {
+    const directUrl = parseConfluencePageUrl(webuiPath);
+    if (directUrl) return directUrl;
     const baseUrl = new URL(String(base || ''));
     if (baseUrl.protocol !== 'https:' || !baseUrl.hostname.endsWith('.atlassian.net')) return '';
     const path = String(webuiPath || '');
