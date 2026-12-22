@@ -135,6 +135,12 @@ const App = () => {
     }
   };
 
+  const saveRunbook = (family, page) =>
+    perform(
+      () => invoke('saveRunbookLink', { signature: family.signature, page }),
+      () => `Saved "${page.title}" to this failure family.`,
+    );
+
   const toggleStatus = (family) =>
     perform(
       () => invoke('setFailureStatus', { signature: family.signature }),
@@ -223,6 +229,14 @@ const App = () => {
                 First seen {new Date(family.firstSeen).toLocaleString()} · latest run {family.pipelineId}
               </Text>
               {family.evidenceUrl && <Link href={family.evidenceUrl} openNewTab>Open Bitbucket build</Link>}
+              {family.runbooks?.length > 0 && (
+                <Stack space="space.050">
+                  <Text weight="semibold">Saved runbooks</Text>
+                  {family.runbooks.map((runbook) => (
+                    <Link key={runbook.id} href={runbook.url} openNewTab>{runbook.title}</Link>
+                  ))}
+                </Stack>
+              )}
               <Inline space="space.100" shouldWrap>
                 {issueKey && family.jiraIssueKey !== issueKey && (
                   <Button
@@ -286,6 +300,13 @@ const App = () => {
                     <Text weight="semibold">{page.title}</Text>
                   )}
                   {page.excerpt && <Text size="small">{page.excerpt}</Text>}
+                  <Button
+                    appearance="subtle"
+                    onClick={() => saveRunbook(family, page)}
+                    isDisabled={loading || !page.url || family.runbooks?.some((item) => item.id === page.id)}
+                  >
+                    {family.runbooks?.some((item) => item.id === page.id) ? 'Saved to failure' : 'Save to failure'}
+                  </Button>
                 </Stack>
               ))}
             </Stack>

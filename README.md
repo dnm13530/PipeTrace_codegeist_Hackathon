@@ -7,7 +7,7 @@ PipeTrace is a Forge app for grouping repeated CI failure summaries and keeping 
 1. Open PipeTrace from a Jira issue panel.
 2. Record a synthetic failure summary. The app normalizes the summary and groups matching runs into a failure family.
 3. Link the family to the current Jira issue, or choose **Find or create Jira issue**. PipeTrace searches the current project by failure title, offers matching issues to link, and creates an issue only when no match is found.
-4. Choose **Find runbooks** to search visible Confluence pages for the failure title and open useful results.
+4. Choose **Find runbooks** to search visible Confluence pages for the failure title. Save useful pages to the failure family so they remain visible in Jira and Rovo summaries.
 5. Resolve or reopen the family. The status, count, and recent run metadata persist in Forge KVS.
 6. Ask the PipeTrace Triage Rovo agent for an evidence-based summary of open or resolved families. Its Forge action reads the same stored data and is read-only.
 

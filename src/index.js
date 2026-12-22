@@ -24,6 +24,7 @@ export const handler = makeResolver({
   linkFailureToIssue: async ({ payload }) => linkFailureToIssue(payload),
   findOrCreateJiraIssue: async ({ payload }) => findOrCreateJiraIssue(payload),
   searchConfluenceRunbooks: async ({ payload }) => searchConfluenceRunbooks(payload),
+  saveRunbookLink: async ({ payload }) => saveRunbookLink(payload),
   setFailureStatus: async ({ payload }) => setFailureStatus(payload),
 });
 
@@ -336,11 +337,65 @@ async function searchConfluenceRunbooks(payload = {}) {
       id: String(page.id || ''),
       title: page.title || 'Untitled runbook',
       excerpt: String(page.excerpt || '').replace(/<[^>]*>/g, '').slice(0, 240),
-      url: page._links?.webui && base
-        ? new URL(page._links.webui, base).toString()
-        : '',
+      url: buildConfluencePageUrl(base, page._links?.webui),
     })),
   };
+}
+
+function buildConfluencePageUrl(base, webuiPath) {
+  try {
+    const baseUrl = new URL(String(base || ''));
+    if (baseUrl.protocol !== 'https:' || !baseUrl.hostname.endsWith('.atlassian.net')) return '';
+    const path = String(webuiPath || '');
+    if (!path) return '';
+    if (path.startsWith('/wiki/')) return new URL(path, baseUrl.origin).toString();
+    const basePath = baseUrl.pathname.replace(/\/$/, '');
+    const wikiBase = basePath.endsWith('/wiki') ? basePath : `${basePath}/wiki`;
+    const suffix = path.startsWith('/') ? path : `/${path}`;
+    return new URL(`${wikiBase}${suffix}`, baseUrl.origin).toString();
+  } catch {
+    return '';
+  }
+}
+
+async function saveRunbookLink(payload = {}) {
+  const signature = String(payload.signature || '');
+  const pageId = String(payload.page?.id || '').trim();
+  const title = String(payload.page?.title || '').replace(/\s+/g, ' ').trim().slice(0, 200);
+  if (!/^[a-f0-9]{16}$/i.test(signature)) return { error: 'That failure family could not be found.' };
+  if (!/^\d{1,30}$/.test(pageId) || !title) return { error: 'That Confluence page could not be saved.' };
+
+  const url = parseConfluencePageUrl(payload.page?.url);
+  if (!url) return { error: 'PipeTrace can save links to Confluence Cloud pages only.' };
+
+  const key = `family:${signature}`;
+  const family = await kvs.get(key);
+  if (!family) return { error: 'That failure family could not be found.' };
+
+  const existingRunbooks = Array.isArray(family.runbooks) ? family.runbooks : [];
+  const runbooks = [
+    { id: pageId, title, url, savedAt: new Date().toISOString() },
+    ...existingRunbooks.filter((runbook) => String(runbook.id) !== pageId),
+  ].slice(0, 5);
+  const updated = { ...family, runbooks, lastUpdated: new Date().toISOString() };
+  await kvs.set(key, updated);
+  return { family: updated };
+}
+
+function parseConfluencePageUrl(value) {
+  try {
+    const url = new URL(String(value || ''));
+    if (
+      url.protocol !== 'https:' ||
+      !url.hostname.endsWith('.atlassian.net') ||
+      !url.pathname.startsWith('/wiki/')
+    ) {
+      return null;
+    }
+    return url.toString();
+  } catch {
+    return null;
+  }
 }
 
 function escapeJqlPhrase(value) {
@@ -428,6 +483,7 @@ export async function getPipelineFailureFamilies(payload = {}) {
       resolutionSource: family.resolutionSource || null,
       evidenceUrl: family.evidenceUrl || null,
       commit: family.commit || null,
+      runbooks: Array.isArray(family.runbooks) ? family.runbooks : [],
     }));
 
   return {

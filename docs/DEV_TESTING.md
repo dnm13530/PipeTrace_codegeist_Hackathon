@@ -33,7 +33,7 @@ If you want to force the matching path, create a temporary Jira issue first with
 
 ## 4. Check Confluence runbook search
 
-Click **Find runbooks** on a family. PipeTrace should show up to five visible Confluence pages matching the failure title. Open a result to confirm it points to the page. Search results depend on the current user's Confluence access and on Confluence being available on the site. A no-results message can simply mean there is no matching page.
+Click **Find runbooks** on a family. PipeTrace should show up to five visible Confluence pages matching the failure title. Open a result, click **Save to failure**, then refresh the Jira panel and confirm it appears under **Saved runbooks**. Search results depend on the current user's Confluence access and on Confluence being available on the site. A no-results message can simply mean there is no matching page. Saved runbooks should also appear in the PipeTrace Triage action data.
 
 ## 5. Check status and Rovo
 
