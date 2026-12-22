@@ -4,6 +4,7 @@ import ForgeReconciler, {
   Button,
   Heading,
   Inline,
+  Link,
   Stack,
   Text,
   Textfield,
@@ -23,6 +24,8 @@ const App = () => {
   const [notice, setNotice] = useState(null);
   const [issueMatches, setIssueMatches] = useState({});
   const [jiraActionSignature, setJiraActionSignature] = useState(null);
+  const [runbookResults, setRunbookResults] = useState({});
+  const [runbookActionSignature, setRunbookActionSignature] = useState(null);
   const projectKey = context?.extension?.project?.key || issueKey?.split('-')[0];
   const issueTypeId = context?.extension?.issue?.typeId;
 
@@ -108,6 +111,27 @@ const App = () => {
       setError(requestError.message || 'Could not find or create a Jira issue.');
     } finally {
       setJiraActionSignature(null);
+    }
+  };
+
+  const findRunbooks = async (family) => {
+    setRunbookActionSignature(family.signature);
+    setError(null);
+    setNotice(null);
+    try {
+      const response = await invoke('searchConfluenceRunbooks', { query: family.title });
+      if (response?.error) throw new Error(response.error);
+      const pages = response.pages || [];
+      setRunbookResults((results) => ({ ...results, [family.signature]: pages }));
+      setNotice(
+        pages.length
+          ? `Found ${pages.length} Confluence runbook${pages.length === 1 ? '' : 's'} for this failure.`
+          : 'No matching Confluence pages found. Try a more distinctive failure summary.',
+      );
+    } catch (requestError) {
+      setError(requestError.message || 'Could not search Confluence runbooks.');
+    } finally {
+      setRunbookActionSignature(null);
     }
   };
 
@@ -216,6 +240,13 @@ const App = () => {
                 )}
                 <Button
                   appearance="subtle"
+                  onClick={() => findRunbooks(family)}
+                  isDisabled={runbookActionSignature === family.signature}
+                >
+                  {runbookActionSignature === family.signature ? 'Searching Confluence…' : 'Find runbooks'}
+                </Button>
+                <Button
+                  appearance="subtle"
                   onClick={() => toggleStatus(family)}
                   isDisabled={loading}
                 >
@@ -240,6 +271,16 @@ const App = () => {
                     Link to {match.key}
                   </Button>
                 </Inline>
+              ))}
+              {(runbookResults[family.signature] || []).map((page) => (
+                <Stack key={page.id || page.url} space="space.050">
+                  {page.url ? (
+                    <Link href={page.url} openNewTab>{page.title}</Link>
+                  ) : (
+                    <Text weight="semibold">{page.title}</Text>
+                  )}
+                  {page.excerpt && <Text size="small">{page.excerpt}</Text>}
+                </Stack>
               ))}
             </Stack>
           ))

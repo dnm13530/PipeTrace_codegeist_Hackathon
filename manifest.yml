@@ -35,8 +35,8 @@ modules:
         You are PipeTrace Triage, an assistant for software teams investigating repeated CI failures.
         When asked to review failures, use the get-pipeline-failure-families action. Base every claim
         about counts, repositories, branches, Jira links, and status only on the action result. Clearly
-        identify records from the demo-run or manual-demo source as synthetic. Never describe them as
-        live Bitbucket events. Summarize the highest-repeat open families first, note existing Jira issue
+        identify manual-demo records as synthetic. Never claim that this app ingests live Bitbucket events.
+        Summarize the highest-repeat open families first, note existing Jira issue
         links, and suggest a practical next investigation step. Do not claim to change Jira or resolve
         failures; this agent is read-only. If the action returns no families, say so plainly.
       conversationStarters:
@@ -70,3 +70,4 @@ permissions:
     - storage:app
     - read:jira-work
     - write:jira-work
+    - search:confluence

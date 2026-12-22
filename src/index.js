@@ -23,6 +23,7 @@ export const handler = makeResolver({
   ingestFailure: async ({ payload }) => ingestFailure(payload),
   linkFailureToIssue: async ({ payload }) => linkFailureToIssue(payload),
   findOrCreateJiraIssue: async ({ payload }) => findOrCreateJiraIssue(payload),
+  searchConfluenceRunbooks: async ({ payload }) => searchConfluenceRunbooks(payload),
   setFailureStatus: async ({ payload }) => setFailureStatus(payload),
 });
 
@@ -37,6 +38,7 @@ async function ingestFailure(payload) {
     repository: cleanLabel(payload?.repository, 'demo-payments'),
     branch: cleanLabel(payload?.branch, 'main'),
     pipelineId: cleanLabel(payload?.pipelineId, 'manual-demo'),
+    source: 'manual-demo',
   };
 
   const family = existing
@@ -56,6 +58,7 @@ async function ingestFailure(payload) {
         repository: occurrence.repository,
         branch: occurrence.branch,
         pipelineId: occurrence.pipelineId,
+        source: 'manual-demo',
         jiraIssueKey: null,
         occurrences: [occurrence],
       };
@@ -172,6 +175,42 @@ async function findOrCreateJiraIssue(payload = {}) {
   return {
     createdIssue: { key: createdIssue.key, summary: family.title },
     family: linked.family,
+  };
+}
+
+async function searchConfluenceRunbooks(payload = {}) {
+  const rawQuery = String(payload.query || '').trim().slice(0, 200);
+  if (rawQuery.length < 3) return { error: 'Enter at least 3 characters to search Confluence.' };
+
+  const phrase = rawQuery.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+  const cql = `type = page AND text ~ "${phrase}" ORDER BY lastmodified DESC`;
+  const params = new URLSearchParams({ cql, limit: '5' });
+  const response = await api.asUser().requestConfluence(route`/wiki/rest/api/search?${params}`, {
+    headers: { Accept: 'application/json' },
+  });
+
+  if (!response.ok) {
+    const details = await response.json().catch(() => ({}));
+    if (response.status === 401) {
+      throw new Error('Confluence access needs approval. Ask your site admin to approve PipeTrace, then try again.');
+    }
+    if (response.status === 403) {
+      throw new Error('You may not have permission to view or search Confluence pages.');
+    }
+    throw new Error(details.message || 'Could not search Confluence runbooks.');
+  }
+
+  const data = await response.json();
+  const base = data?._links?.base || '';
+  return {
+    pages: (data.results || []).slice(0, 5).map((page) => ({
+      id: String(page.id || ''),
+      title: page.title || 'Untitled runbook',
+      excerpt: String(page.excerpt || '').replace(/<[^>]*>/g, '').slice(0, 240),
+      url: page._links?.webui && base
+        ? new URL(page._links.webui, base).toString()
+        : '',
+    })),
   };
 }
 
