@@ -21,6 +21,10 @@ const App = () => {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [notice, setNotice] = useState(null);
+  const [issueMatches, setIssueMatches] = useState({});
+  const [jiraActionSignature, setJiraActionSignature] = useState(null);
+  const projectKey = context?.extension?.project?.key || issueKey?.split('-')[0];
+  const issueTypeId = context?.extension?.issue?.typeId;
 
   const refresh = useCallback(async () => {
     const dashboard = await invoke('getDashboard');
@@ -64,11 +68,48 @@ const App = () => {
           : 'New failure family recorded from the synthetic demo.',
     );
 
-  const linkToIssue = (signature) =>
+  const linkToIssue = (signature, targetIssueKey = issueKey) =>
     perform(
-      () => invoke('linkFailureToIssue', { signature, issueKey }),
-      () => `Linked to ${issueKey}.`,
+      () => invoke('linkFailureToIssue', { signature, issueKey: targetIssueKey }),
+      () => {
+        setIssueMatches((matches) => ({ ...matches, [signature]: [] }));
+        return `Linked to ${targetIssueKey}.`;
+      },
     );
+
+  const findOrCreateIssue = async (family) => {
+    setJiraActionSignature(family.signature);
+    setError(null);
+    setNotice(null);
+    try {
+      const response = await invoke('findOrCreateJiraIssue', {
+        signature: family.signature,
+        projectKey,
+        issueTypeId,
+      });
+      if (response?.error) throw new Error(response.error);
+      if (response.alreadyLinked) {
+        setNotice(`This failure is already linked to ${response.alreadyLinked}.`);
+      } else if (response.matches) {
+        setIssueMatches((matches) => ({ ...matches, [family.signature]: response.matches }));
+        setNotice(
+          response.matches.length
+            ? `Found ${response.matches.length} matching Jira issue${response.matches.length === 1 ? '' : 's'}. Choose one to link.`
+            : 'No related Jira issues found.',
+        );
+      } else if (response.createdIssue) {
+        setIssueMatches((matches) => ({ ...matches, [family.signature]: [] }));
+        await refresh();
+        setNotice(
+          response.warning || `Created ${response.createdIssue.key} and linked it to this failure family.`,
+        );
+      }
+    } catch (requestError) {
+      setError(requestError.message || 'Could not find or create a Jira issue.');
+    } finally {
+      setJiraActionSignature(null);
+    }
+  };
 
   const toggleStatus = (family) =>
     perform(
@@ -156,10 +197,21 @@ const App = () => {
                 {issueKey && family.jiraIssueKey !== issueKey && (
                   <Button
                     appearance="default"
-                    onClick={() => linkToIssue(family.signature)}
+                    onClick={() => linkToIssue(family.signature, issueKey)}
                     isDisabled={loading}
                   >
                     Link to {issueKey}
+                  </Button>
+                )}
+                {!family.jiraIssueKey && projectKey && issueTypeId && (
+                  <Button
+                    appearance="default"
+                    onClick={() => findOrCreateIssue(family)}
+                    isDisabled={loading || jiraActionSignature === family.signature}
+                  >
+                    {jiraActionSignature === family.signature
+                      ? 'Checking Jira…'
+                      : 'Find or create Jira issue'}
                   </Button>
                 )}
                 <Button
@@ -170,6 +222,25 @@ const App = () => {
                   {family.status === 'resolved' ? 'Reopen' : 'Resolve'}
                 </Button>
               </Inline>
+              {!family.jiraIssueKey && projectKey && issueTypeId && (
+                <Text size="small">
+                  Searches this project by failure title and creates an issue only when no match is found.
+                </Text>
+              )}
+              {(issueMatches[family.signature] || []).map((match) => (
+                <Inline key={match.key} space="space.100" shouldWrap alignBlock="center">
+                  <Text size="small">
+                    {match.key} · {match.summary} · {match.status}
+                  </Text>
+                  <Button
+                    appearance="subtle"
+                    onClick={() => linkToIssue(family.signature, match.key)}
+                    isDisabled={loading}
+                  >
+                    Link to {match.key}
+                  </Button>
+                </Inline>
+              ))}
             </Stack>
           ))
         )}

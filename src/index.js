@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import api, { route } from '@forge/api';
 import { kvs, WhereConditions } from '@forge/kvs';
 import { makeResolver } from '@forge/resolver';
 
@@ -21,6 +22,7 @@ export const handler = makeResolver({
   getDashboard: async () => getDashboard(),
   ingestFailure: async ({ payload }) => ingestFailure(payload),
   linkFailureToIssue: async ({ payload }) => linkFailureToIssue(payload),
+  findOrCreateJiraIssue: async ({ payload }) => findOrCreateJiraIssue(payload),
   setFailureStatus: async ({ payload }) => setFailureStatus(payload),
 });
 
@@ -80,6 +82,121 @@ async function linkFailureToIssue(payload) {
   const updated = { ...family, jiraIssueKey: issueKey, lastUpdated: new Date().toISOString() };
   await kvs.set(key, updated);
   return { family: updated };
+}
+
+async function findOrCreateJiraIssue(payload = {}) {
+  const signature = String(payload.signature || '');
+  const projectKey = String(payload.projectKey || '').trim().toUpperCase();
+  const issueTypeId = String(payload.issueTypeId || '').trim();
+
+  if (!/^[a-f0-9]{16}$/i.test(signature)) return { error: 'That failure family could not be found.' };
+  if (!/^[A-Z][A-Z0-9_]*$/.test(projectKey)) return { error: 'The current Jira project is unavailable.' };
+  if (!/^\d+$/.test(issueTypeId)) return { error: 'The current Jira work item type is unavailable.' };
+
+  const family = await kvs.get(`family:${signature}`);
+  if (!family) return { error: 'That failure family could not be found.' };
+  if (family.jiraIssueKey) return { alreadyLinked: family.jiraIssueKey };
+
+  const phrase = escapeJqlPhrase(family.title);
+  const jql = `project = ${projectKey} AND summary ~ "\\"${phrase}\\"" ORDER BY updated DESC`;
+  const searchResponse = await api.asUser().requestJira(route`/rest/api/3/search/jql`, {
+    method: 'POST',
+    headers: {
+      Accept: 'application/json',
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      jql,
+      maxResults: 5,
+      fields: ['summary', 'status', 'issuetype'],
+    }),
+  });
+
+  if (!searchResponse.ok) {
+    throw await jiraResponseError(searchResponse, 'Could not search Jira for related issues.');
+  }
+
+  const searchData = await searchResponse.json();
+  const matches = (searchData.issues || []).map((issue) => ({
+    key: issue.key,
+    summary: issue.fields?.summary || 'Untitled Jira issue',
+    status: issue.fields?.status?.name || 'Unknown status',
+    issueType: issue.fields?.issuetype?.name || 'Issue',
+  }));
+
+  if (matches.length) return { matches };
+
+  const description = [
+    `Created from PipeTrace failure family ${signature}.`,
+    `Recorded occurrences: ${family.occurrenceCount}.`,
+    `Repository: ${family.repository} · branch: ${family.branch}.`,
+    `Latest pipeline: ${family.pipelineId}.`,
+    'Source: synthetic PipeTrace demo input; this is not a live Bitbucket event.',
+  ];
+  const createResponse = await api.asUser().requestJira(route`/rest/api/3/issue`, {
+    method: 'POST',
+    headers: {
+      Accept: 'application/json',
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      fields: {
+        project: { key: projectKey },
+        issuetype: { id: issueTypeId },
+        summary: family.title.slice(0, 255),
+        description: {
+          type: 'doc',
+          version: 1,
+          content: description.map((line) => ({
+            type: 'paragraph',
+            content: [{ type: 'text', text: line }],
+          })),
+        },
+      },
+    }),
+  });
+
+  if (!createResponse.ok) {
+    throw await jiraResponseError(createResponse, 'Could not create a Jira issue for this failure.');
+  }
+
+  const createdIssue = await createResponse.json();
+  const linked = await linkFailureToIssue({ signature, issueKey: createdIssue.key });
+  if (linked.error) {
+    return {
+      createdIssue: { key: createdIssue.key, summary: family.title },
+      warning: `Created ${createdIssue.key}, but could not save the PipeTrace link. ${linked.error}`,
+    };
+  }
+
+  return {
+    createdIssue: { key: createdIssue.key, summary: family.title },
+    family: linked.family,
+  };
+}
+
+function escapeJqlPhrase(value) {
+  return String(value || '')
+    .replace(/\\/g, '\\\\')
+    .replace(/"/g, '\\"')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 100);
+}
+
+async function jiraResponseError(response, fallback) {
+  const data = await response.json().catch(() => ({}));
+  const details = [
+    ...(Array.isArray(data.errorMessages) ? data.errorMessages : []),
+    ...Object.values(data.errors || {}),
+  ].filter(Boolean);
+  if (response.status === 401) {
+    return new Error('Jira access needs approval. Ask your Jira admin to approve PipeTrace, then try again.');
+  }
+  if (response.status === 403) {
+    return new Error('You may not have permission to search or create issues in this Jira project.');
+  }
+  return new Error(details[0] || fallback);
 }
 
 async function setFailureStatus(payload) {

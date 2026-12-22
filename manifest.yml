@@ -68,3 +68,5 @@ resources:
 permissions:
   scopes:
     - storage:app
+    - read:jira-work
+    - write:jira-work
