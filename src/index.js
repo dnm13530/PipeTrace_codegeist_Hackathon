@@ -130,9 +130,10 @@ export async function receiveBitbucketWebhook(request = {}) {
   const statusKey = cleanLabel(status.key, status.name || 'build-status');
   const commitHash = extractCommitHash(status.links?.commit?.href);
   const statusUrl = safeHttpUrl(status.url);
+  const statusRunId = [statusUrl, commitHash].filter(Boolean).join(':') || statusKey;
   const statusIdentity = crypto
     .createHash('sha256')
-    .update(`${repository.uuid || repositoryName}:${statusKey}:${statusUrl || commitHash || statusKey}`)
+    .update(`${repository.uuid || repositoryName}:${statusKey}:${statusRunId}`)
     .digest('hex');
   const statusIdentityKey = `bitbucket-status:${statusIdentity}`;
 
