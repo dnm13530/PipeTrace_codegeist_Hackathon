@@ -1,0 +1,19 @@
+# Dependencies and generated output
+node_modules/
+dist/
+
+# Local secrets and tool state
+.env
+.env.*
+.forge/
+
+# Local handoff and unfinished submission material
+HANDOFF.md
+SUBMISSION_DRAFT.md
+docs/PRIVACY_POLICY.md
+docs/TERMS_OF_SERVICE.md
+
+# OS/editor files
+.DS_Store
+Thumbs.db
+.vscode/

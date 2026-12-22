@@ -1,0 +1,181 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import ForgeReconciler, {
+  Badge,
+  Button,
+  Heading,
+  Inline,
+  Stack,
+  Text,
+  Textfield,
+  useProductContext,
+} from '@forge/react';
+import { invoke } from '@forge/bridge';
+
+const DEMO_SUMMARY = 'AssertionError: expected 200 but received 503\n    at checkout.test.js:42';
+
+const App = () => {
+  const context = useProductContext();
+  const issueKey = context?.extension?.issue?.key;
+  const [summary, setSummary] = useState(DEMO_SUMMARY);
+  const [result, setResult] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(null);
+  const [notice, setNotice] = useState(null);
+
+  const refresh = useCallback(async () => {
+    const dashboard = await invoke('getDashboard');
+    setResult(dashboard);
+  }, []);
+
+  useEffect(() => {
+    refresh().catch((requestError) => {
+      setError(requestError.message || 'Could not load failure families.');
+    });
+  }, [refresh]);
+
+  const perform = async (action, successMessage) => {
+    setLoading(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const response = await action();
+      if (response?.error) throw new Error(response.error);
+      await refresh();
+      setNotice(successMessage(response));
+    } catch (requestError) {
+      setError(requestError.message || 'The action could not be completed.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const simulateFailure = () =>
+    perform(
+      () =>
+        invoke('ingestFailure', {
+          pipelineId: 'demo-run',
+          repository: 'demo-payments',
+          branch: 'main',
+          summary,
+        }),
+      (response) =>
+        response.duplicate
+          ? `Repeat grouped. This failure has occurred ${response.family.occurrenceCount} times.`
+          : 'New failure family recorded from the synthetic demo.',
+    );
+
+  const linkToIssue = (signature) =>
+    perform(
+      () => invoke('linkFailureToIssue', { signature, issueKey }),
+      () => `Linked to ${issueKey}.`,
+    );
+
+  const toggleStatus = (family) =>
+    perform(
+      () => invoke('setFailureStatus', { signature: family.signature }),
+      () => (family.status === 'resolved' ? 'Failure family reopened.' : 'Failure family resolved.'),
+    );
+
+  const families = result?.families || [];
+  const linkedToCurrentIssue = issueKey
+    ? families.filter((family) => family.jiraIssueKey === issueKey)
+    : [];
+
+  return (
+    <Stack space="space.300">
+      <Stack space="space.100">
+        <Heading size="medium">PipeTrace</Heading>
+        <Text>Group repeat CI failures, keep their latest evidence, and attach triage to a Jira issue.</Text>
+        <Text size="small">Demo input is synthetic; live Bitbucket pipeline ingestion is not enabled.</Text>
+      </Stack>
+
+      <Stack space="space.100">
+        <Text weight="semibold">Failure summary</Text>
+        <Textfield
+          value={summary}
+          maxLength={2000}
+          onChange={(event) => setSummary(event.target.value)}
+          placeholder="Paste a pipeline failure summary"
+          isDisabled={loading}
+        />
+        <Inline space="space.150" shouldWrap>
+          <Button appearance="primary" onClick={simulateFailure} isDisabled={loading || !summary.trim()}>
+            {loading ? 'Recording…' : 'Record demo failure'}
+          </Button>
+          <Button
+            appearance="subtle"
+            onClick={() => setSummary(DEMO_SUMMARY)}
+            isDisabled={loading}
+          >
+            Reset sample
+          </Button>
+        </Inline>
+      </Stack>
+
+      {error && <Text color="color.text.danger">{error}</Text>}
+      {notice && <Text color="color.text.success">{notice}</Text>}
+
+      {issueKey && (
+        <Stack space="space.100">
+          <Heading size="small">This Jira issue · {issueKey}</Heading>
+          {linkedToCurrentIssue.length ? (
+            linkedToCurrentIssue.map((family) => (
+              <Text key={family.signature} size="small">
+                Linked failure: {family.title} · {family.occurrenceCount} occurrences
+              </Text>
+            ))
+          ) : (
+            <Text size="small">No failure families are linked to this issue yet.</Text>
+          )}
+        </Stack>
+      )}
+
+      <Stack space="space.150">
+        <Inline spread="space-between" alignBlock="center">
+          <Heading size="small">Failure families</Heading>
+          <Badge appearance="primary">{families.length}</Badge>
+        </Inline>
+        {families.length === 0 ? (
+          <Text size="small">No failures recorded. Add a synthetic failure above to start a triage family.</Text>
+        ) : (
+          families.map((family) => (
+            <Stack key={family.signature} space="space.100">
+              <Text weight="semibold">{family.title}</Text>
+              <Inline space="space.100" shouldWrap>
+                <Badge appearance={family.status === 'resolved' ? 'success' : 'warning'}>
+                  {family.occurrenceCount} occurrence{family.occurrenceCount === 1 ? '' : 's'}
+                </Badge>
+                <Text size="small">{family.repository} · {family.branch}</Text>
+                <Text size="small">{family.status}</Text>
+                {family.jiraIssueKey && <Text size="small">Jira: {family.jiraIssueKey}</Text>}
+              </Inline>
+              <Text size="small">
+                First seen {new Date(family.firstSeen).toLocaleString()} · latest run {family.pipelineId}
+              </Text>
+              <Inline space="space.100" shouldWrap>
+                {issueKey && family.jiraIssueKey !== issueKey && (
+                  <Button
+                    appearance="default"
+                    onClick={() => linkToIssue(family.signature)}
+                    isDisabled={loading}
+                  >
+                    Link to {issueKey}
+                  </Button>
+                )}
+                <Button
+                  appearance="subtle"
+                  onClick={() => toggleStatus(family)}
+                  isDisabled={loading}
+                >
+                  {family.status === 'resolved' ? 'Reopen' : 'Resolve'}
+                </Button>
+              </Inline>
+            </Stack>
+          ))
+        )}
+      </Stack>
+    </Stack>
+  );
+};
+
+ForgeReconciler.render(<App />);

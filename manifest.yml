@@ -1,0 +1,70 @@
+app:
+  id: ari:cloud:ecosystem::app/c45b686f-7eb4-40db-a334-8e7ca722d36c
+  runtime:
+    name: nodejs24.x
+modules:
+  bitbucket:repoCodeOverviewCard:
+    - key: pipe-trace-repository-card
+      resource: main
+      resolver:
+        function: resolver
+      render: native
+      title: PipeTrace Failure Triage
+  jira:issuePanel:
+    - key: pipe-trace-issue-panel
+      resource: main
+      resolver:
+        function: resolver
+      render: native
+      title: PipeTrace
+      icon: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
+  jira:issueContext:
+    - key: pipetrace-issue-context
+      resource: main
+      resolver:
+        function: resolver
+      render: native
+      title: PipeTrace
+      label: PipeTrace
+      description: Group repeat CI failure evidence and link it to Jira triage.
+  rovo:agent:
+    - key: pipetrace-triage-agent
+      name: PipeTrace Triage
+      description: Reviews stored pipeline failure families and suggests evidence-based triage.
+      prompt: >
+        You are PipeTrace Triage, an assistant for software teams investigating repeated CI failures.
+        When asked to review failures, use the get-pipeline-failure-families action. Base every claim
+        about counts, repositories, branches, Jira links, and status only on the action result. Clearly
+        identify records from the demo-run or manual-demo source as synthetic. Never describe them as
+        live Bitbucket events. Summarize the highest-repeat open families first, note existing Jira issue
+        links, and suggest a practical next investigation step. Do not claim to change Jira or resolve
+        failures; this agent is read-only. If the action returns no families, say so plainly.
+      conversationStarters:
+        - Which repeated failures need triage first?
+        - Summarize the open pipeline failure families.
+        - Which failure families already have a Jira issue?
+      actions:
+        - get-pipeline-failure-families
+  action:
+    - key: get-pipeline-failure-families
+      name: Get pipeline failure families
+      function: get-family-data
+      actionVerb: GET
+      description: Returns stored PipeTrace failure families, occurrence counts, status, source, and Jira links for evidence-based triage.
+      inputs:
+        status:
+          title: Status filter
+          type: string
+          required: false
+          description: Use open, resolved, or all. Defaults to open.
+  function:
+    - key: resolver
+      handler: index.handler
+    - key: get-family-data
+      handler: index.getPipelineFailureFamilies
+resources:
+  - key: main
+    path: src/frontend/index.jsx
+permissions:
+  scopes:
+    - storage:app
