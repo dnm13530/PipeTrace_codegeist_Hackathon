@@ -66,6 +66,6 @@ This setup needs a Bitbucket repository administrator and a CI system that repor
 5. In Bitbucket, open the repository's **Settings → Webhooks → Add webhook**. Paste the Forge URL, use the same secret in Bitbucket's **Secret** field, and select **Build status created** and **Build status updated** triggers.
 6. Confirm the PipeTrace panel says the webhook secret is set. Cause or wait for a CI build to report a failed commit status, then refresh the Jira panel. The family should show **Bitbucket commit status** and an **Open Bitbucket build** link when the status payload includes a URL.
 
-Bitbucket signs each payload with HMAC-SHA256. PipeTrace verifies the signature before parsing or storing it and deduplicates repeated events. The status payload may not contain a branch name, so the family can show `unknown branch`.
+Bitbucket signs each payload with HMAC-SHA256. PipeTrace verifies the signature before parsing or storing it and deduplicates repeated events. The status payload may not contain a branch name, so the family can show `unknown branch`. When a status that previously failed is later updated to `SUCCESSFUL` with the same status key, commit and status URL, PipeTrace resolves its failure family. A successful status without a matching earlier failure is ignored.
 
 Before enabling this on production repositories, update the public privacy policy to describe the real Bitbucket status metadata PipeTrace stores. The current public demo policy describes synthetic input only.

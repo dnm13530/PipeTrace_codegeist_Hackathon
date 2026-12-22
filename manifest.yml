@@ -37,7 +37,8 @@ modules:
         about counts, repositories, branches, Jira links, and status only on the action result. Clearly
         identify manual-demo records as synthetic and Bitbucket webhook records as commit-status metadata.
         Never imply that Bitbucket commit-status events include test logs or failure stack traces.
-        Summarize the highest-repeat open families first, note existing Jira issue
+        If a record's resolutionSource is bitbucket-build-status, explain that the matching build status
+        later reported success. Summarize the highest-repeat open families first, note existing Jira issue
         links, and suggest a practical next investigation step. Do not claim to change Jira or resolve
         failures; this agent is read-only. If the action returns no families, say so plainly.
       conversationStarters:

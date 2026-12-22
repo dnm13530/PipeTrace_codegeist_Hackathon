@@ -116,7 +116,8 @@ export async function receiveBitbucketWebhook(request = {}) {
   }
 
   const status = event?.commit_status || {};
-  if (String(status.state || '').toUpperCase() !== 'FAILED') {
+  const statusState = String(status.state || '').toUpperCase();
+  if (!['FAILED', 'SUCCESSFUL'].includes(statusState)) {
     return { outputKey: 'accepted' };
   }
 
@@ -128,9 +129,32 @@ export async function receiveBitbucketWebhook(request = {}) {
   const statusKey = cleanLabel(status.key, status.name || 'build-status');
   const commitHash = extractCommitHash(status.links?.commit?.href);
   const statusUrl = safeHttpUrl(status.url);
+  const statusIdentity = crypto
+    .createHash('sha256')
+    .update(`${repository.uuid || repositoryName}:${statusKey}:${statusUrl || commitHash || statusKey}`)
+    .digest('hex');
+  const statusIdentityKey = `bitbucket-status:${statusIdentity}`;
+
+  if (statusState === 'SUCCESSFUL') {
+    const signature = await kvs.get(statusIdentityKey);
+    if (signature) {
+      const familyKey = `family:${signature}`;
+      const family = await kvs.get(familyKey);
+      if (family?.status === 'open') {
+        await kvs.set(familyKey, {
+          ...family,
+          status: 'resolved',
+          lastUpdated: new Date().toISOString(),
+          resolutionSource: 'bitbucket-build-status',
+        });
+      }
+    }
+    return { outputKey: 'accepted' };
+  }
+
   const eventFingerprint = crypto
     .createHash('sha256')
-    .update(`${repository.uuid || repositoryName}:${statusKey}:${statusUrl || commitHash}:${status.state}`)
+    .update(`${statusIdentity}:FAILED`)
     .digest('hex');
   const eventKey = `bitbucket-webhook:${eventFingerprint}`;
   if (await kvs.get(eventKey)) return { outputKey: 'accepted' };
@@ -147,6 +171,7 @@ export async function receiveBitbucketWebhook(request = {}) {
     commit: commitHash,
   }, 'bitbucket');
 
+  await kvs.set(statusIdentityKey, result.signature);
   await kvs.set(eventKey, { signature: result.signature, recordedAt: new Date().toISOString() });
   return { outputKey: 'accepted' };
 }
@@ -400,6 +425,7 @@ export async function getPipelineFailureFamilies(payload = {}) {
       lastSeen: family.lastSeen,
       latestPipelineId: family.pipelineId,
       source: family.source === 'bitbucket' ? 'Bitbucket commit status' : 'synthetic demo',
+      resolutionSource: family.resolutionSource || null,
       evidenceUrl: family.evidenceUrl || null,
       commit: family.commit || null,
     }));
